@@ -144,7 +144,7 @@ class OpinioNet(BertPreTrainedModel):
 			return prediction_scores
 
 
-	def _forward_large(self, rv_seq, type='laptop'):
+	def _forward_large(self, rv_seq, type='makeup'):
 		as_logits = self.w_as2(F.leaky_relu(self.w_as11(self.dropout(rv_seq)).unsqueeze(2)
 											+ self.w_as12(self.dropout(rv_seq)).unsqueeze(1))).squeeze(-1)
 
@@ -171,7 +171,7 @@ class OpinioNet(BertPreTrainedModel):
 
 		return as_logits, ae_logits, os_logits, oe_logits, obj_logits, c_logits, p_logits
 
-	def _forward_tiny(self, rv_seq, type='laptop'):
+	def _forward_tiny(self, rv_seq, type='makeup'):
 
 		obj_logits = rv_seq[:, :, 0]
 
@@ -197,7 +197,7 @@ class OpinioNet(BertPreTrainedModel):
 
 		return as_logits, ae_logits, os_logits, oe_logits, obj_logits, c_logits, p_logits
 
-	def forward(self, input, type='laptop'):
+	def forward(self, input, type='makeup'):
 		rv_seq, att_mask, rv_mask = input
 
 		rv_seq, cls_emb = self.bert(input_ids=rv_seq, attention_mask=att_mask, output_all_encoded_layers=False)
@@ -223,15 +223,15 @@ class OpinioNet(BertPreTrainedModel):
 		pointer_mask = rv_mask_with_cls.unsqueeze(2) * rv_mask_with_cls.unsqueeze(1)
 		pointer_mask[:, 0, :] = 0
 
-		pointer_mask = (1 - pointer_mask).byte()
-		rv_mask = (1 - rv_mask).byte()
+		pointer_mask = (1 - pointer_mask).bool()
+		rv_mask = (1 - rv_mask).bool()
 
-		as_logits = as_logits.masked_fill(pointer_mask, -1e5)
-		ae_logits = ae_logits.masked_fill(pointer_mask, -1e5)
-		os_logits = os_logits.masked_fill(pointer_mask, -1e5)
-		oe_logits = oe_logits.masked_fill(pointer_mask, -1e5)
+		as_logits = as_logits.masked_fill(pointer_mask.bool(), -1e5)
+		ae_logits = ae_logits.masked_fill(pointer_mask.bool(), -1e5)
+		os_logits = os_logits.masked_fill(pointer_mask.bool(), -1e5)
+		oe_logits = oe_logits.masked_fill(pointer_mask.bool(), -1e5)
 
-		obj_logits = obj_logits.masked_fill(rv_mask, -1e5)
+		obj_logits = obj_logits.masked_fill(rv_mask.bool(), -1e5)
 
 		probs = [self.softmax(as_logits),
 				 self.softmax(ae_logits),
@@ -496,9 +496,9 @@ if __name__ == '__main__':
 	from pytorch_pretrained_bert import BertTokenizer
 	from dataset import ReviewDataset
 
-	tokenizer = BertTokenizer.from_pretrained('/home/zydq/.torch/models/bert/ERNIE',
+	tokenizer = BertTokenizer.from_pretrained('../models/chinese_roberta_wwm_ext_pytorch',
 											  do_lower_case=True)
-	model = OpinioNet.from_pretrained('/home/zydq/.torch/models/bert/ERNIE')
+	model = OpinioNet.from_pretrained('../models/chinese_roberta_wwm_ext_pytorch')
 	model.cuda()
 	model.train()
 

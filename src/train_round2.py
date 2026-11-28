@@ -7,6 +7,7 @@ from torch.optim import Adam
 
 from lr_scheduler import GradualWarmupScheduler, ReduceLROnPlateau
 from tqdm import tqdm
+import os
 import os.path as osp
 
 
@@ -182,17 +183,14 @@ def eval_epoch(model, dataloader, type='makeup'):
 if __name__ == '__main__':
 	EP = 100
 	SAVING_DIR = '../models/'
-	tokenizer = BertTokenizer.from_pretrained('/home/zydq/.torch/models/bert/chinese_roberta_wwm_ext_L-12_H-768_A-12',
+	tokenizer = BertTokenizer.from_pretrained('../models/chinese_roberta_wwm_ext_pytorch',
 											  do_lower_case=True)
-	# tokenizer = BertTokenizer.from_pretrained('/home/zydq/.tf/bert/chinese_roberta_wwm_ext_L-12_H-768_A-12',
-	# 										  do_lower_case=True)
 
 	makeup_train_loader, makeup_val_loader, laptop_train_loader, laptop_val_loader, corpus_loader = \
 	get_data_loaders_round2(tokenizer, batch_size=12)
 
 
-	model = OpinioNet.from_pretrained('/home/zydq/.torch/models/bert/chinese_roberta_wwm_ext_L-12_H-768_A-12')
-	# model = OpinioNet.from_pretrained('/home/zydq/.tf/bert/chinese_roberta_wwm_ext_L-12_H-768_A-12', from_tf=True)
+	model = OpinioNet.from_pretrained('../models/chinese_roberta_wwm_ext_pytorch')
 	model.cuda()
 	optimizer = Adam(model.parameters(), lr=6e-6)
 	scheduler = GradualWarmupScheduler(optimizer, total_epoch=2*max(len(makeup_train_loader), len(corpus_loader)))
@@ -217,6 +215,7 @@ if __name__ == '__main__':
 		if val_f1 > best_val_f1:
 			best_val_f1 = val_f1
 			if best_val_f1 >= 0.75:
+				os.makedirs(SAVING_DIR, exist_ok=True)
 				model_name_args = ['ep' + str(e), 'f1' + str(round(val_f1, 5))]
 				model_name = '-'.join(model_name_args) + '.pth'
 				saving_dir = osp.join(SAVING_DIR, 'saved_best_model')

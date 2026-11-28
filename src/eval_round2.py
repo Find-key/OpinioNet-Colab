@@ -6,6 +6,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from tqdm import tqdm
+import os
 import os.path as osp
 import pandas as pd
 from dataset import ID2C, ID2P, ID2LAPTOP
@@ -14,8 +15,7 @@ from dataset import ID2C, ID2P, ID2LAPTOP
 def eval_epoch(model, dataloader):
 	model.eval()
 	step = 0
-
-	result = pd.DataFrame(columns=['id', 'A', 'O', 'C', 'P'])
+	rows = []
 
 	pbar = tqdm(dataloader)
 	cur_idx = 1
@@ -32,7 +32,7 @@ def eval_epoch(model, dataloader):
 		for b in range(len(pred_result)):
 			opinions = pred_result[b]
 			if len(opinions) == 0:
-				result = result.append({'id': cur_idx, 'A': '_', 'O': '_', 'C': '_', 'P': '_'}, ignore_index=True)
+				rows.append({'id': cur_idx, 'A': '_', 'O': '_', 'C': '_', 'P': '_'})
 			for opn in opinions:
 				opn = opn[0]
 				a_s, a_e, o_s, o_e = opn[0:4]
@@ -47,25 +47,27 @@ def eval_epoch(model, dataloader):
 					O = rv_raw[b][o_s - 1: o_e]
 				C = ID2LAPTOP[c]
 				P = ID2P[p]
-				result = result.append({'id': cur_idx, 'A': A, 'O': O, 'C': C, 'P': P}, ignore_index=True)
+				rows.append({'id': cur_idx, 'A': A, 'O': O, 'C': C, 'P': P})
 			cur_idx += 1
 
 		step += 1
+	result = pd.DataFrame(rows, columns=['id', 'A', 'O', 'C', 'P'])
 	return result
 
 
 if __name__ == '__main__':
 	EP = 100
 	SAVING_DIR = '../models/'
-	tokenizer = BertTokenizer.from_pretrained('/home/zydq/.torch/models/bert/chinese_wwm_ext_pytorch',
+	tokenizer = BertTokenizer.from_pretrained('../models/chinese_wwm_ext_pytorch',
 											  do_lower_case=True)
 	test_dataset = ReviewDataset('../data/TEST/Test_reviews.csv', None, tokenizer, type='laptop')
-	test_loader = DataLoader(test_dataset, 12, collate_fn=test_dataset.batchify, shuffle=False, num_workers=5)
+	test_loader = DataLoader(test_dataset, 12, collate_fn=test_dataset.batchify, shuffle=False, num_workers=2)
 
-	model = OpinioNet.from_pretrained('/home/zydq/.torch/models/bert/chinese_wwm_ext_pytorch')
+	model = OpinioNet.from_pretrained('../models/chinese_wwm_ext_pytorch')
 	model.load_state_dict(torch.load('../models/saved_best_model_wwm_ext'))
 	model.cuda()
 	result = eval_epoch(model, test_loader)
 	import time
-	result.to_csv('../submit/result-'+str(round(time.time())) + '.csv', header=False, index=False)
+	os.makedirs('../submit', exist_ok=True)
+	result.to_csv('../submit/result-'+str(round(time.time())) + '.csv', header=False, index=False, encoding='utf-8')
 	print(len(result['id'].unique()))

@@ -114,6 +114,7 @@ class ReviewDataset(Dataset):
 			else:
 				raise TypeError("接受路径或df")
 
+		self.ids = reviews_df['id'].tolist()
 		self.samples = self._preprocess_data(reviews_df, labels_df, tokenizer)
 		self.PAD_ID = tokenizer.vocab['[PAD]']
 
@@ -127,6 +128,7 @@ class ReviewDataset(Dataset):
 	def _preprocess_data(self, reviews_df, labels_df, tokenizer):
 		samples = []
 		for id, rv in zip(reviews_df['id'], reviews_df['Reviews']):
+			rv = '' if pd.isna(rv) else str(rv)
 			rv = rv[:120]
 			RV = []
 			for c in rv:
@@ -163,12 +165,12 @@ class ReviewDataset(Dataset):
 				lb_raw = []
 				for i in range(len(lbs)):
 					lb = lbs.iloc[i]
-					a_s = lb['A_start'].strip()
-					a_e = lb['A_end'].strip()
-					o_s = lb['O_start'].strip()
-					o_e = lb['O_end'].strip()
-					c = lb['Categories'].strip()
-					p = lb['Polarities'].strip()
+					a_s = '' if pd.isna(lb['A_start']) else str(lb['A_start']).strip()
+					a_e = '' if pd.isna(lb['A_end']) else str(lb['A_end']).strip()
+					o_s = '' if pd.isna(lb['O_start']) else str(lb['O_start']).strip()
+					o_e = '' if pd.isna(lb['O_end']) else str(lb['O_end']).strip()
+					c = '' if pd.isna(lb['Categories']) else str(lb['Categories']).strip()
+					p = '' if pd.isna(lb['Polarities']) else str(lb['Polarities']).strip()
 
 					if c in self.C2ID:
 						c = self.C2ID[c]
@@ -181,11 +183,11 @@ class ReviewDataset(Dataset):
 						p = -1
 					# a和o均从1开始 0 代表CLS
 					if a_s != '' and a_e != '':
-						a_s, a_e = int(a_s) + 1, int(a_e)
+						a_s, a_e = int(float(a_s)) + 1, int(float(a_e))
 					else:
 						a_s, a_e = 0, 0
 					if o_s != '' and o_e != '':
-						o_s, o_e = int(o_s) + 1, int(o_e)
+						o_s, o_e = int(float(o_s)) + 1, int(float(o_e))
 					else:
 						o_s, o_e = 0, 0
 
@@ -273,17 +275,17 @@ class ReviewDataset(Dataset):
 
 
 def pad_batch_seqs(seqs: list, pad=None, max_len=None) -> list:
-	if not max_len:
+	if max_len is None:
 		max_len = max([len(s) for s in seqs])
-	if not pad:
+	if pad is None:
 		pad = 0
-	for i in range(len(seqs)):
-		if len(seqs[i]) > max_len:
-			seqs[i] = seqs[i][:max_len]
+	padded_seqs = []
+	for s in seqs:
+		if len(s) > max_len:
+			padded_seqs.append(list(s[:max_len]))
 		else:
-			seqs[i].extend([pad] * (max_len - len(seqs[i])))
-
-	return seqs
+			padded_seqs.append(list(s) + [pad] * (max_len - len(s)))
+	return padded_seqs
 
 
 def get_data_loaders(rv_path, lb_path, tokenizer, batch_size, val_split=0.15):
@@ -293,9 +295,9 @@ def get_data_loaders(rv_path, lb_path, tokenizer, batch_size, val_split=0.15):
 	lengths = [train_size, val_size]
 	torch.manual_seed(502)
 	train_data, val_data = random_split(full_dataset, lengths)
-	train_loader = DataLoader(train_data, batch_size, collate_fn=full_dataset.batchify, shuffle=True, num_workers=5,
+	train_loader = DataLoader(train_data, batch_size, collate_fn=full_dataset.batchify, shuffle=True, num_workers=2,
 							  drop_last=False)
-	val_loader = DataLoader(val_data, batch_size, collate_fn=full_dataset.batchify, shuffle=False, num_workers=5,
+	val_loader = DataLoader(val_data, batch_size, collate_fn=full_dataset.batchify, shuffle=False, num_workers=2,
 							drop_last=False)
 
 	return train_loader, val_loader
@@ -303,7 +305,7 @@ def get_data_loaders(rv_path, lb_path, tokenizer, batch_size, val_split=0.15):
 
 def get_full_data_loaders(rv_path, lb_path, tokenizer, batch_size, type='makeup', shuffle=False):
 	full_dataset = ReviewDataset(rv_path, lb_path, tokenizer, type)
-	loader = DataLoader(full_dataset, batch_size, collate_fn=full_dataset.batchify, shuffle=shuffle, num_workers=5,
+	loader = DataLoader(full_dataset, batch_size, collate_fn=full_dataset.batchify, shuffle=shuffle, num_workers=2,
 							  drop_last=False)
 
 	return loader
@@ -313,14 +315,14 @@ def get_data_loaders_cv(rv_path, lb_path, tokenizer, batch_size, type='makeup', 
 	full_dataset = ReviewDataset(rv_path, lb_path, tokenizer, type)
 
 	kf = KFold(n_splits=folds, shuffle=True, random_state=502)
-	folds = kf.split(full_dataset)
+	folds = kf.split(range(len(full_dataset)))
 	cv_loaders = []
 	val_idxs = []
 	for train_idx, val_idx in folds:
 		train_loader = DataLoader([full_dataset.samples[i] for i in train_idx], batch_size,
-								  collate_fn=full_dataset.batchify, shuffle=True, num_workers=5, drop_last=False)
+								  collate_fn=full_dataset.batchify, shuffle=True, num_workers=2, drop_last=False)
 		val_loader = DataLoader([full_dataset.samples[i] for i in val_idx], batch_size,
-								collate_fn=full_dataset.batchify, shuffle=False, num_workers=5, drop_last=False)
+								collate_fn=full_dataset.batchify, shuffle=False, num_workers=2, drop_last=False)
 		cv_loaders.append((train_loader, val_loader))
 		val_idxs.append(val_idx)
 
@@ -348,17 +350,17 @@ def get_aug_data_loaders_cv(rv_path, lb_path, tokenizer, batch_size, type='makeu
 		print(train_rv_df.shape[0])
 		train_rv_df['id'] += train_rv_aug_df.shape[0]
 		train_lb_df['id'] += train_rv_aug_df.shape[0]
-		train_rv_aug_df = train_rv_aug_df.append(train_rv_df, ignore_index=True)
-		train_lb_aug_df = train_lb_aug_df.append(train_lb_df, ignore_index=True)
+		train_rv_aug_df = pd.concat([train_rv_aug_df, train_rv_df], ignore_index=True)
+		train_lb_aug_df = pd.concat([train_lb_aug_df, train_lb_df], ignore_index=True)
 
 		train_dataset = ReviewDataset(train_rv_aug_df, train_lb_aug_df, tokenizer, type)
 		val_dataset = ReviewDataset(val_rv_df, val_lb_df, tokenizer, type)
 
 
 		train_loader = DataLoader(train_dataset, batch_size,
-								  collate_fn=train_dataset.batchify, shuffle=True, num_workers=5, drop_last=False)
+								  collate_fn=train_dataset.batchify, shuffle=True, num_workers=2, drop_last=False)
 		val_loader = DataLoader(val_dataset, batch_size,
-								collate_fn=val_dataset.batchify, shuffle=False, num_workers=5, drop_last=False)
+								collate_fn=val_dataset.batchify, shuffle=False, num_workers=2, drop_last=False)
 		yield train_loader, val_loader
 
 
@@ -377,16 +379,16 @@ def get_data_loaders_round2(tokenizer, batch_size, val_split=0.15):
 	makeup_corpus3 = CorpusDataset('../data/TRAIN/Train_makeup_reviews.csv', tokenizer)
 
 	corpus_rv = ConcatDataset([laptop_corpus1, laptop_corpus2, laptop_corpus3, makeup_corpus1, makeup_corpus2, makeup_corpus3])
-	corpus_loader = DataLoader(corpus_rv, batch_size, collate_fn=laptop_corpus1.batchify, shuffle=True, num_workers=5,
+	corpus_loader = DataLoader(corpus_rv, batch_size, collate_fn=laptop_corpus1.batchify, shuffle=True, num_workers=2,
 							   drop_last=False)
 
 	makeup_train_size = int(len(makeup_rv) * (1 - val_split))
 	makeup_val_size = len(makeup_rv) - makeup_train_size
 	torch.manual_seed(502)
 	makeup_train, makeup_val = random_split(makeup_rv, [makeup_train_size, makeup_val_size])
-	makeup_train_loader = DataLoader(makeup_train, batch_size // 2, collate_fn=makeup_rv1.batchify, shuffle=True, num_workers=5,
+	makeup_train_loader = DataLoader(makeup_train, batch_size // 2, collate_fn=makeup_rv1.batchify, shuffle=True, num_workers=2,
 							  drop_last=False)
-	makeup_val_loader = DataLoader(makeup_val, batch_size, collate_fn=makeup_rv1.batchify, shuffle=False, num_workers=5,
+	makeup_val_loader = DataLoader(makeup_val, batch_size, collate_fn=makeup_rv1.batchify, shuffle=False, num_workers=2,
 							drop_last=False)
 
 	laptop_train_size = int(len(laptop_rv) * (1 - val_split))
@@ -394,9 +396,9 @@ def get_data_loaders_round2(tokenizer, batch_size, val_split=0.15):
 	torch.manual_seed(502)
 	laptop_train, laptop_val = random_split(laptop_rv, [laptop_train_size, laptop_val_size])
 	laptop_train_loader = DataLoader(laptop_train, batch_size // 2, collate_fn=laptop_rv.batchify, shuffle=True,
-									 num_workers=5,
+									 num_workers=2,
 									 drop_last=False)
-	laptop_val_loader = DataLoader(laptop_val, batch_size, collate_fn=laptop_rv.batchify, shuffle=False, num_workers=5,
+	laptop_val_loader = DataLoader(laptop_val, batch_size, collate_fn=laptop_rv.batchify, shuffle=False, num_workers=2,
 								   drop_last=False)
 
 	return makeup_train_loader, makeup_val_loader, laptop_train_loader, laptop_val_loader, corpus_loader
@@ -416,16 +418,16 @@ def get_pretrain_loaders(tokenizer, batch_size, val_split=0.15):
 
 	corpus_rv = ConcatDataset(
 		[laptop_corpus1, laptop_corpus2, laptop_corpus3, makeup_corpus1, makeup_corpus2, makeup_corpus3])
-	corpus_loader = DataLoader(corpus_rv, batch_size, collate_fn=laptop_corpus1.batchify, shuffle=True, num_workers=5,
+	corpus_loader = DataLoader(corpus_rv, batch_size, collate_fn=laptop_corpus1.batchify, shuffle=True, num_workers=2,
 							   drop_last=False)
 	makeup_train_size = int(len(makeup_rv) * (1 - val_split))
 	makeup_val_size = len(makeup_rv) - makeup_train_size
 	torch.manual_seed(502)
 	makeup_train, makeup_val = random_split(makeup_rv, [makeup_train_size, makeup_val_size])
 	makeup_train_loader = DataLoader(makeup_train, batch_size, collate_fn=makeup_rv1.batchify, shuffle=True,
-									 num_workers=5,
+									 num_workers=2,
 									 drop_last=False)
-	makeup_val_loader = DataLoader(makeup_val, batch_size, collate_fn=makeup_rv1.batchify, shuffle=False, num_workers=5,
+	makeup_val_loader = DataLoader(makeup_val, batch_size, collate_fn=makeup_rv1.batchify, shuffle=False, num_workers=2,
 								   drop_last=False)
 
 	return makeup_train_loader, makeup_val_loader, corpus_loader
@@ -441,20 +443,20 @@ def get_pretrain2_loaders(tokenizer, batch_size, val_split=0.15):
 	torch.manual_seed(502)
 	makeup_train, makeup_val = random_split(makeup_rv, [makeup_train_size, makeup_val_size])
 	makeup_loader = DataLoader(makeup_train, batch_size, collate_fn=makeup_rv1.batchify, shuffle=True,
-									 num_workers=5,
+									 num_workers=2,
 									 drop_last=False)
-	makeup_val_loader = DataLoader(makeup_val, batch_size, collate_fn=makeup_rv1.batchify, shuffle=False, num_workers=5,
+	makeup_val_loader = DataLoader(makeup_val, batch_size, collate_fn=makeup_rv1.batchify, shuffle=False, num_workers=2,
 								   drop_last=False)
 
 	laptop_rv = ReviewDataset('../data/TRAIN/Train_laptop_corpus.csv', '../data/TRAIN/Train_laptop_corpus_labels.csv', tokenizer, 'laptop')
 	laptop_val_rv = ReviewDataset('../data/TRAIN/Train_laptop_reviews.csv', '../data/TRAIN/Train_laptop_labels.csv', tokenizer, 'laptop')
 
 	laptop_loader = DataLoader(laptop_rv, batch_size, collate_fn=laptop_rv.batchify, shuffle=True,
-									 num_workers=5,
+									 num_workers=2,
 									 drop_last=False)
 
 	laptop_val_loader = DataLoader(laptop_val_rv, batch_size, collate_fn=laptop_val_rv.batchify, shuffle=False,
-									 num_workers=5,
+									 num_workers=2,
 									 drop_last=False)
 
 	laptop_corpus1 = CorpusDataset('../data/TEST/Test_reviews.csv', tokenizer)
@@ -466,7 +468,7 @@ def get_pretrain2_loaders(tokenizer, batch_size, val_split=0.15):
 
 	corpus_rv = ConcatDataset(
 		[laptop_corpus1, laptop_corpus2, laptop_corpus3, makeup_corpus1, makeup_corpus2, makeup_corpus3])
-	corpus_loader = DataLoader(corpus_rv, batch_size, collate_fn=laptop_corpus1.batchify, shuffle=True, num_workers=5,
+	corpus_loader = DataLoader(corpus_rv, batch_size, collate_fn=laptop_corpus1.batchify, shuffle=True, num_workers=2,
 							   drop_last=False)
 
 	return makeup_loader, makeup_val_loader, laptop_loader, laptop_val_loader, corpus_loader
@@ -483,9 +485,9 @@ def get_pretrain_2_laptop_fake_loaders_cv(tokenizer, batch_size, folds=5):
 		# laptop_rv_big.samples.extend([laptop_rv_small.samples[i] for i in train_idx])
 
 		train_loader = DataLoader(laptop_rv_big, batch_size,
-								  collate_fn=laptop_rv_big.batchify, shuffle=True, num_workers=5, drop_last=False)
+								  collate_fn=laptop_rv_big.batchify, shuffle=True, num_workers=2, drop_last=False)
 		# val_loader = DataLoader([laptop_rv_big.samples[i] for i in val_idx], batch_size,
-		# 						collate_fn=laptop_rv_big.batchify, shuffle=False, num_workers=5, drop_last=False)
+		# 						collate_fn=laptop_rv_big.batchify, shuffle=False, num_workers=2, drop_last=False)
 		yield train_loader
 
 
@@ -501,9 +503,9 @@ def get_pretrain2_loaders_cv(tokenizer, batch_size, val_split=0.15):
 	torch.manual_seed(502)
 	makeup_train, makeup_val = random_split(makeup_rv, [makeup_train_size, makeup_val_size])
 	makeup_loader = DataLoader(makeup_train, batch_size, collate_fn=makeup_rv1.batchify, shuffle=True,
-									 num_workers=5,
+									 num_workers=2,
 									 drop_last=False)
-	makeup_val_loader = DataLoader(makeup_val, batch_size, collate_fn=makeup_rv1.batchify, shuffle=False, num_workers=5,
+	makeup_val_loader = DataLoader(makeup_val, batch_size, collate_fn=makeup_rv1.batchify, shuffle=False, num_workers=2,
 								   drop_last=False)
 
 	## corpus total
@@ -516,7 +518,7 @@ def get_pretrain2_loaders_cv(tokenizer, batch_size, val_split=0.15):
 
 	corpus_rv = ConcatDataset(
 		[laptop_corpus1, laptop_corpus2, laptop_corpus3, makeup_corpus1, makeup_corpus2, makeup_corpus3])
-	corpus_loader = DataLoader(corpus_rv, batch_size, collate_fn=laptop_corpus1.batchify, shuffle=True, num_workers=5,
+	corpus_loader = DataLoader(corpus_rv, batch_size, collate_fn=laptop_corpus1.batchify, shuffle=True, num_workers=2,
 							   drop_last=False)
 
 	return makeup_loader, makeup_val_loader, corpus_loader
@@ -527,7 +529,7 @@ def get_makeup_full_loaders(tokenizer, batch_size):
 							   tokenizer)
 	makeup_rv = ConcatDataset([makeup_rv1, makeup_rv2])
 	makeup_train_loader = DataLoader(makeup_rv, batch_size, collate_fn=makeup_rv1.batchify, shuffle=True,
-									 num_workers=5,
+									 num_workers=2,
 									 drop_last=False)
 
 	return makeup_train_loader
@@ -535,7 +537,7 @@ def get_makeup_full_loaders(tokenizer, batch_size):
 if __name__ == '__main__':
 	from pytorch_pretrained_bert import BertTokenizer
 
-	tokenizer = BertTokenizer.from_pretrained('/home/zydq/.torch/models/bert/chinese-bert_chinese_wwm_pytorch',
+	tokenizer = BertTokenizer.from_pretrained('../models/chinese_roberta_wwm_ext_pytorch',
 											  do_lower_case=True)
 	d = ReviewDataset('../data/TRAIN/Train_reviews.csv', '../data/TRAIN/Train_labels.csv', tokenizer)
 	mxl = 0

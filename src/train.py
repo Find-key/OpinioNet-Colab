@@ -1,19 +1,26 @@
 from pytorch_pretrained_bert import BertTokenizer
 from dataset import ReviewDataset, get_data_loaders
 from model import OpinioNet
+from config import (
+	DEFAULT_PRETRAINED_MODEL_PATH,
+	DEFAULT_SAVING_DIR,
+	DEFAULT_BEST_MODEL_NAME,
+)
 
 import torch
 from torch.optim import Adam
 
 from lr_scheduler import GradualWarmupScheduler, ReduceLROnPlateau
 from tqdm import tqdm
+import argparse
+import os
 import os.path as osp
 
 
 def f1_score(P, G, S):
-	pr = S / P
-	rc = S / G
-	f1 = 2 * pr * rc / (pr + rc)
+	pr = S / (P + 1e-8)
+	rc = S / (G + 1e-8)
+	f1 = 2 * pr * rc / (pr + rc + 1e-8)
 	return f1, pr, rc
 
 
@@ -47,13 +54,13 @@ def train_epoch(model, dataloader, optimizer, scheduler=None):
 
 		optimizer.zero_grad()
 		loss.backward()
+		optimizer.step()
 		if scheduler:
 			scheduler.step()
-		optimizer.step()
 
 		pred_result = model.gen_candidates(probs)
 		pred_result = model.nms_filter(pred_result, 0.1)
-		cum_loss += loss.data.cpu().numpy() * len(rv_raw)
+		cum_loss += loss.item() * len(rv_raw)
 		total_sample += len(rv_raw)
 		for b in range(len(pred_result)):
 			gt = lb_raw[b]
@@ -66,7 +73,7 @@ def train_epoch(model, dataloader, optimizer, scheduler=None):
 		step += 1
 
 	total_f1, total_pr, total_rc = f1_score(P, G, S)
-	total_loss = cum_loss / total_sample
+	total_loss = cum_loss / max(total_sample, 1)
 
 	return total_loss, total_f1, total_pr, total_rc
 
@@ -91,7 +98,7 @@ def eval_epoch(model, dataloader):
 			pred_result = model.gen_candidates(probs)
 			pred_result = model.nms_filter(pred_result, 0.1)
 
-		cum_loss += loss.data.cpu().numpy() * len(rv_raw)
+		cum_loss += loss.item() * len(rv_raw)
 		total_sample += len(rv_raw)
 		for b in range(len(pred_result)):
 			gt = lb_raw[b]
@@ -105,25 +112,37 @@ def eval_epoch(model, dataloader):
 		step += 1
 
 	total_f1, total_pr, total_rc = f1_score(P, G, S)
-	total_loss = cum_loss / total_sample
+	total_loss = cum_loss / max(total_sample, 1)
 
 	return total_loss, total_f1, total_pr, total_rc
 
 
 if __name__ == '__main__':
-	EP = 100
-	SAVING_DIR = '../models/'
-	tokenizer = BertTokenizer.from_pretrained('/home/zydq/.torch/models/bert/chinese-bert_chinese_wwm_pytorch',
-											  do_lower_case=True)
-	train_loader, val_loader = get_data_loaders(rv_path='../data/TRAIN/Train_reviews.csv',
-												lb_path='../data/TRAIN/Train_labels.csv',
-												tokenizer=tokenizer,
-												batch_size=12,
-												val_split=0.15)
+	parser = argparse.ArgumentParser()
+	parser.add_argument('--model_path', type=str, default=DEFAULT_PRETRAINED_MODEL_PATH)
+	parser.add_argument('--train_reviews', type=str, default='../data/TRAIN/Train_reviews.csv')
+	parser.add_argument('--train_labels', type=str, default='../data/TRAIN/Train_labels.csv')
+	parser.add_argument('--save_dir', type=str, default=DEFAULT_SAVING_DIR)
+	parser.add_argument('--model_name', type=str, default=DEFAULT_BEST_MODEL_NAME)
+	parser.add_argument('--epochs', type=int, default=100)
+	parser.add_argument('--batch_size', type=int, default=12)
+	parser.add_argument('--lr', type=float, default=5e-6)
+	parser.add_argument('--val_split', type=float, default=0.15)
+	parser.add_argument('--save_thresh', type=float, default=0.75)
+	args = parser.parse_args()
 
-	model = OpinioNet.from_pretrained('/home/zydq/.torch/models/bert/chinese-bert_chinese_wwm_pytorch')
+	EP = args.epochs
+	SAVING_DIR = args.save_dir
+	tokenizer = BertTokenizer.from_pretrained(args.model_path, do_lower_case=True)
+	train_loader, val_loader = get_data_loaders(rv_path=args.train_reviews,
+												lb_path=args.train_labels,
+												tokenizer=tokenizer,
+												batch_size=args.batch_size,
+												val_split=args.val_split)
+
+	model = OpinioNet.from_pretrained(args.model_path)
 	model.cuda()
-	optimizer = Adam(model.parameters(), lr=5e-6)
+	optimizer = Adam(model.parameters(), lr=args.lr)
 	scheduler = GradualWarmupScheduler(optimizer, total_epoch=2)
 	best_val_f1 = 0
 	best_val_loss = float('inf')
@@ -140,10 +159,9 @@ if __name__ == '__main__':
 			best_val_loss = val_loss
 		if val_f1 > best_val_f1:
 			best_val_f1 = val_f1
-			if best_val_f1 >= 0.75:
-				model_name_args = ['ep' + str(e), 'f1' + str(round(val_f1, 5))]
-				model_name = '-'.join(model_name_args) + '.pth'
-				saving_dir = osp.join(SAVING_DIR, 'saved_best_model')
+			if best_val_f1 >= args.save_thresh:
+				os.makedirs(SAVING_DIR, exist_ok=True)
+				saving_dir = osp.join(SAVING_DIR, args.model_name)
 				torch.save(model.state_dict(), saving_dir)
 				print('saved best model to %s' % saving_dir)
 
