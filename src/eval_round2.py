@@ -9,7 +9,7 @@ from tqdm import tqdm
 import os
 import os.path as osp
 import pandas as pd
-from dataset import ID2C, ID2P, ID2LAPTOP
+from dataset import ID2P, ID2LAPTOP
 
 
 def eval_epoch(model, dataloader):

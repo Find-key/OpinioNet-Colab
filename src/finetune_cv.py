@@ -1,6 +1,6 @@
 import os
 from pytorch_pretrained_bert import BertTokenizer
-from dataset import ReviewDataset, get_data_loaders_cv, get_aug_data_loaders_cv
+from dataset import ReviewDataset, get_data_loaders_cv
 from lr_scheduler import GradualWarmupScheduler, ReduceLROnPlateau
 from model import OpinioNet
 
@@ -14,9 +14,9 @@ import copy
 
 
 def f1_score(P, G, S):
-  pr = S / P
-  rc = S / G
-  f1 = 2 * pr * rc / (pr + rc)
+  pr = S / (P + 1e-8)
+  rc = S / (G + 1e-8)
+  f1 = 2 * pr * rc / (pr + rc + 1e-8)
   return f1, pr, rc
 
 
@@ -55,7 +55,7 @@ def train_epoch(model, dataloader, optimizer, scheduler=None, type='makeup'):
 
     pred_result = model.gen_candidates(probs)
     pred_result = model.nms_filter(pred_result, 0.1)
-    cum_loss += loss.data.cpu().numpy() * len(rv_raw)
+    cum_loss += loss.item() * len(rv_raw)
     total_sample += len(rv_raw)
     for b in range(len(pred_result)):
       gt = lb_raw[b]
@@ -68,7 +68,7 @@ def train_epoch(model, dataloader, optimizer, scheduler=None, type='makeup'):
     step += 1
 
   total_f1, total_pr, total_rc = f1_score(P, G, S)
-  total_loss = cum_loss / total_sample
+  total_loss = cum_loss / max(total_sample, 1)
 
   return total_loss, total_f1, total_pr, total_rc
 
@@ -96,12 +96,12 @@ def eval_epoch(model, dataloader, type='makeup'):
       pred_result = model.gen_candidates(probs)
     PRED += pred_result
     GT += lb_raw
-    cum_loss += loss.data.cpu().numpy() * len(rv_raw)
+    cum_loss += loss.item() * len(rv_raw)
     total_sample += len(rv_raw)
 
     step += 1
 
-  total_loss = cum_loss / total_sample
+  total_loss = cum_loss / max(total_sample, 1)
 
   threshs = list(np.arange(0.1, 0.9, 0.025))
   best_f1, best_pr, best_rc = 0, 0, 0
@@ -186,6 +186,7 @@ if __name__ == '__main__':
       if val_f1 > best_val_f1:
         best_val_f1 = val_f1
         if val_f1 >= 0.75:
+          os.makedirs(SAVING_DIR, exist_ok=True)
           saving_name = model_config['name'] + '_cv' + str(cv_idx)
           saving_dir = osp.join(SAVING_DIR, saving_name)
           torch.save(model.state_dict(), saving_dir)
@@ -194,8 +195,8 @@ if __name__ == '__main__':
           BEST_F1[cv_idx] = best_val_f1
           thresh_dict[saving_name] = {
             'name': model_config['name'],
-            'thresh': best_th,
-            'f1': best_val_f1,
+            'thresh': float(best_th),
+            'f1': float(best_val_f1),
           }
           with open(THRESH_DIR, 'w', encoding='utf-8') as f:
             json.dump(thresh_dict, f)
@@ -204,5 +205,6 @@ if __name__ == '__main__':
       print('best f1 %.5f' % best_val_f1)
 
     del model, optimizer, scheduler
+    torch.cuda.empty_cache()
   print(BEST_THRESHS)
   print(BEST_F1)

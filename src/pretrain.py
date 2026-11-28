@@ -14,9 +14,9 @@ import copy
 
 
 def f1_score(P, G, S):
-  pr = S / P
-  rc = S / G
-  f1 = 2 * pr * rc / (pr + rc)
+  pr = S / (P + 1e-8)
+  rc = S / (G + 1e-8)
+  f1 = 2 * pr * rc / (pr + rc + 1e-8)
   return f1, pr, rc
 
 
@@ -61,7 +61,7 @@ def train_epoch(model, makeup_loader, corpus_loader, optimizer, scheduler=None):
     optimizer.step()
     if scheduler:
       scheduler.step()
-    cum_lm_loss += loss.data.cpu().numpy() * len(corpus_ids)
+    cum_lm_loss += loss.item() * len(corpus_ids)
     total_lm_sample += len(corpus_ids)
     del corpus_ids, corpus_attn, lm_label, loss
 
@@ -95,7 +95,7 @@ def train_epoch(model, makeup_loader, corpus_loader, optimizer, scheduler=None):
       G += g
       S += s
 
-    cum_loss += loss.data.cpu().numpy() * len(makeup_rv_raw)
+    cum_loss += loss.item() * len(makeup_rv_raw)
     total_sample += len(makeup_rv_raw)
     step += 1
     while makeup_x:
@@ -114,8 +114,8 @@ def train_epoch(model, makeup_loader, corpus_loader, optimizer, scheduler=None):
     del loss
 
   total_f1, total_pr, total_rc = f1_score(P, G, S)
-  total_loss = cum_loss / total_sample
-  total_lm_loss = cum_lm_loss / total_lm_sample
+  total_loss = cum_loss / max(total_sample, 1)
+  total_lm_loss = cum_lm_loss / max(total_lm_sample, 1)
   return total_loss, total_lm_loss, total_f1, total_pr, total_rc
 
 
@@ -142,12 +142,12 @@ def eval_epoch(model, dataloader, type='makeup'):
       pred_result = model.gen_candidates(probs)
     PRED += pred_result
     GT += lb_raw
-    cum_loss += loss.data.cpu().numpy() * len(rv_raw)
+    cum_loss += loss.item() * len(rv_raw)
     total_sample += len(rv_raw)
 
     step += 1
 
-  total_loss = cum_loss / total_sample
+  total_loss = cum_loss / max(total_sample, 1)
 
   threshs = list(np.arange(0.1, 0.9, 0.05))
   best_f1, best_pr, best_rc = 0, 0, 0
@@ -214,6 +214,7 @@ if __name__ == '__main__':
     if val_f1 > best_val_f1:
       best_val_f1 = val_f1
       if best_val_f1 >= 0.75:
+        os.makedirs(SAVING_DIR, exist_ok=True)
         saving_dir = osp.join(SAVING_DIR, 'pretrained_' + model_config['name'])
         torch.save(model.state_dict(), saving_dir)
         print('saved best model to %s' % saving_dir)

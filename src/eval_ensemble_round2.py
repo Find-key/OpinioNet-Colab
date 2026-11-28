@@ -6,9 +6,10 @@ import torch
 from torch.utils.data import DataLoader
 
 from tqdm import tqdm
+import os
 import os.path as osp
 import pandas as pd
-from dataset import ID2C, ID2P, ID2LAPTOP
+from dataset import ID2P, ID2LAPTOP
 from collections import Counter
 
 
@@ -24,7 +25,7 @@ def eval_epoch(model, dataloader, th):
 		rv_raw, _ = raw
 		x = [item.cuda() for item in x]
 		with torch.no_grad():
-			probs, logits = model.forward(x, 'laptop')
+			probs, logits = model.forward(x, type='laptop')
 			pred_result = model.gen_candidates(probs)
 			pred_result = model.nms_filter(pred_result, th)
 
@@ -51,12 +52,12 @@ def average_result(result, num):
 
 
 def gen_submit(ret, raw):
-	result = pd.DataFrame(columns=['id', 'A', 'O', 'C', 'P'])
+	rows = []
 	cur_idx = 1
 	for i, opinions in enumerate(ret):
 
 		if len(opinions) == 0:
-			result.loc[result.shape[0]] = {'id': cur_idx, 'A': '_', 'O': '_', 'C': '_', 'P': '_'}
+			rows.append({'id': cur_idx, 'A': '_', 'O': '_', 'C': '_', 'P': '_'})
 
 		for j, (opn, score) in enumerate(opinions):
 			a_s, a_e, o_s, o_e = opn[0:4]
@@ -71,22 +72,21 @@ def gen_submit(ret, raw):
 				O = raw[i][o_s - 1: o_e]
 			C = ID2LAPTOP[c]
 			P = ID2P[p]
-			result.loc[result.shape[0]] = {'id': cur_idx, 'A': A, 'O': O, 'C': C, 'P': P}
+			rows.append({'id': cur_idx, 'A': A, 'O': O, 'C': C, 'P': P})
 		cur_idx += 1
+	result = pd.DataFrame(rows, columns=['id', 'A', 'O', 'C', 'P'])
 	return result
 
 def gen_label(ret, raw):
-	result = pd.DataFrame(
-		columns=['id', 'AspectTerms', 'A_start', 'A_end', 'OpinionTerms', 'O_start', 'O_end', 'Categories',
-				 'Polarities'])
+	rows = []
 	cur_idx = 1
 	for i, opinions in enumerate(ret):
 
 		if len(opinions) == 0:
-			result.loc[result.shape[0]] = {'id': cur_idx,
+			rows.append({'id': cur_idx,
 									'AspectTerms': '_', 'A_start': ' ', 'A_end': ' ',
 									'OpinionTerms': '_', 'O_start': ' ', 'O_end': ' ',
-									'Categories': '_', 'Polarities': '_'}
+									'Categories': '_', 'Polarities': '_'})
 
 		for j, (opn, score) in enumerate(opinions):
 			a_s, a_e, o_s, o_e = opn[0:4]
@@ -109,11 +109,15 @@ def gen_label(ret, raw):
 				o_e = str(o_e)
 			C = ID2LAPTOP[c]
 			P = ID2P[p]
-			result.loc[result.shape[0]] = {'id': cur_idx,
+			rows.append({'id': cur_idx,
 									'AspectTerms': A, 'A_start': a_s, 'A_end': a_e,
 									'OpinionTerms': O, 'O_start': o_s, 'O_end': o_e,
-									'Categories': C, 'Polarities': P}
+									'Categories': C, 'Polarities': P})
 		cur_idx += 1
+	result = pd.DataFrame(
+		rows,
+		columns=['id', 'AspectTerms', 'A_start', 'A_end', 'OpinionTerms', 'O_start', 'O_end', 'Categories',
+				 'Polarities'])
 	return result
 
 
@@ -148,7 +152,7 @@ if __name__ == '__main__':
 	MODELS = list(zip(WEIGHT_NAMES, MODEL_NAMES, THRESHS))
 	tokenizer = BertTokenizer.from_pretrained(PRETRAINED_MODELS['roberta']['path'], do_lower_case=True)
 	test_dataset = ReviewDataset(DATA_DIR, None, tokenizer, 'laptop')
-	test_loader = DataLoader(test_dataset, 12, collate_fn=test_dataset.batchify, shuffle=False, num_workers=5)
+	test_loader = DataLoader(test_dataset, 12, collate_fn=test_dataset.batchify, shuffle=False, num_workers=2)
 	ret = None
 	num_model = 0
 	for weight_name, model_name, thresh in MODELS:
@@ -158,13 +162,14 @@ if __name__ == '__main__':
 		model_config = PRETRAINED_MODELS[model_name]
 		tokenizer = BertTokenizer.from_pretrained(model_config['path'], do_lower_case=True)
 		test_dataset = ReviewDataset(DATA_DIR, None, tokenizer, 'laptop')
-		test_loader = DataLoader(test_dataset, 12, collate_fn=test_dataset.batchify, shuffle=False, num_workers=5)
+		test_loader = DataLoader(test_dataset, 12, collate_fn=test_dataset.batchify, shuffle=False, num_workers=2)
 		print(model_config)
 		model = OpinioNet.from_pretrained(model_config['path'], version=model_config['version'], focal=model_config['focal'])
 		model.load_state_dict(torch.load('../models/' + weight_name))
 		model.cuda()
 		ret = accum_result(ret, eval_epoch(model, test_loader, thresh))
 		del model
+		torch.cuda.empty_cache()
 	ret = average_result(ret, num_model)
 	# import numpy as np
 	# import copy
@@ -192,8 +197,12 @@ if __name__ == '__main__':
 	# result.to_csv('../submit/ensemble-' + str(round(time.time())) + '.csv', header=False, index=False)
 	if MODE == 'SUBMIT':
 		result = gen_submit(ret, raw)
-		result.to_csv(SUBMIT_DIR, header=False, index=False)
+		if osp.dirname(SUBMIT_DIR):
+			os.makedirs(osp.dirname(SUBMIT_DIR), exist_ok=True)
+		result.to_csv(SUBMIT_DIR, header=False, index=False, encoding='utf-8')
 	else:
 		result = gen_label(ret, raw)
-		result.to_csv(LABEL_DIR, header=True, index=False)
+		if osp.dirname(LABEL_DIR):
+			os.makedirs(osp.dirname(LABEL_DIR), exist_ok=True)
+		result.to_csv(LABEL_DIR, header=True, index=False, encoding='utf-8')
 	print(len(result['id'].unique()), result.shape[0])

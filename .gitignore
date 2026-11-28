@@ -1,0 +1,19 @@
+# Datasets and outputs
+data/
+submit/
+testResults/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Model weights (keep thresh_dict.json)
+*.pth
+*.bin
+models/*
+!models/thresh_dict.json
+
+# Jupyter / Colab
+.ipynb_checkpoints/

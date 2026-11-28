@@ -4,7 +4,6 @@ import pandas as pd
 from sklearn.model_selection import KFold
 import jieba
 import numpy as np
-from data_augmentation import data_augment
 # { 硬件&性能、软件&性能、外观、使用场景、物流、服务、包装、价格、真伪、整体、其他 }
 ID2C = ['包装', '成分', '尺寸', '服务', '功效', '价格', '气味', '使用体验', '物流', '新鲜度', '真伪', '整体', '其他']
 ID2COMMON = ['物流', '服务', '包装', '价格', '真伪', '整体', '其他']
@@ -29,6 +28,7 @@ class CorpusDataset(Dataset):
 	def _preprocess_data(self, corpus_df, tokenizer):
 		samples = []
 		for id, rv in zip(corpus_df['id'], corpus_df['Reviews']):
+			rv = '' if pd.isna(rv) else str(rv)
 			if len(rv) >= 120:
 				continue
 			RV = ['[CLS]']
@@ -330,38 +330,6 @@ def get_data_loaders_cv(rv_path, lb_path, tokenizer, batch_size, type='makeup', 
 		return cv_loaders, val_idxs
 
 	return cv_loaders
-
-
-def get_aug_data_loaders_cv(rv_path, lb_path, tokenizer, batch_size, type='makeup', folds=5):
-	# full_dataset = ReviewDataset(rv_path, lb_path, tokenizer, type)
-	rv_df = pd.read_csv(rv_path, encoding='utf-8')
-	lb_df = pd.read_csv(lb_path, encoding='utf-8')
-	kf = KFold(n_splits=folds, shuffle=True, random_state=502)
-	folds = kf.split(range(rv_df.shape[0]))
-	for train_idx, val_idx in folds:
-		train_rv_df = rv_df.iloc[train_idx].copy()
-		train_lb_df = lb_df[lb_df['id'].isin(train_rv_df['id'])].copy()
-		val_rv_df = rv_df.iloc[val_idx].copy()
-		val_lb_df = lb_df[lb_df['id'].isin(val_rv_df['id'])].copy()
-
-		train_rv_aug_df, train_lb_aug_df = data_augment(train_rv_df, train_lb_df, 1)
-
-		print(train_rv_aug_df.shape[0])
-		print(train_rv_df.shape[0])
-		train_rv_df['id'] += train_rv_aug_df.shape[0]
-		train_lb_df['id'] += train_rv_aug_df.shape[0]
-		train_rv_aug_df = pd.concat([train_rv_aug_df, train_rv_df], ignore_index=True)
-		train_lb_aug_df = pd.concat([train_lb_aug_df, train_lb_df], ignore_index=True)
-
-		train_dataset = ReviewDataset(train_rv_aug_df, train_lb_aug_df, tokenizer, type)
-		val_dataset = ReviewDataset(val_rv_df, val_lb_df, tokenizer, type)
-
-
-		train_loader = DataLoader(train_dataset, batch_size,
-								  collate_fn=train_dataset.batchify, shuffle=True, num_workers=2, drop_last=False)
-		val_loader = DataLoader(val_dataset, batch_size,
-								collate_fn=val_dataset.batchify, shuffle=False, num_workers=2, drop_last=False)
-		yield train_loader, val_loader
 
 
 def get_data_loaders_round2(tokenizer, batch_size, val_split=0.15):

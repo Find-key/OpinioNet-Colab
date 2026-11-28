@@ -9,7 +9,7 @@ from tqdm import tqdm
 import os
 import os.path as osp
 import pandas as pd
-from dataset import ID2C, ID2P, ID2LAPTOP
+from dataset import ID2P, ID2LAPTOP
 from collections import Counter
 
 
@@ -25,7 +25,7 @@ def eval_epoch(model, dataloader, th):
 		rv_raw, _ = raw
 		x = [item.cuda() for item in x]
 		with torch.no_grad():
-			probs, logits = model.forward(x, 'laptop')
+			probs, logits = model.forward(x, type='laptop')
 			pred_result = model.gen_candidates(probs)
 			pred_result = model.nms_filter(pred_result, th)
 
@@ -143,10 +143,8 @@ if __name__ == '__main__':
 	FOLDS = 5
 	SAVING_DIR = '../models/'
 	THRESH_DIR = '../models/thresh_dict.json'
-	if not osp.exists('../submit'):
-		os.mkdir('../submit')
-	if not osp.exists('../testResults'):
-		os.mkdir('../testResults')
+	os.makedirs('../submit', exist_ok=True)
+	os.makedirs('../testResults', exist_ok=True)
 
 	SUBMIT_DIR = args.o
 	LABEL_DIR = args.o
@@ -179,7 +177,7 @@ if __name__ == '__main__':
 		model_config = PRETRAINED_MODELS[model_name]
 		tokenizer = BertTokenizer.from_pretrained(model_config['path'], do_lower_case=True)
 		test_dataset = ReviewDataset(args.rv, args.lb, tokenizer, 'laptop')
-		test_loader = DataLoader(test_dataset, args.bs, collate_fn=test_dataset.batchify, shuffle=False, num_workers=5)
+		test_loader = DataLoader(test_dataset, args.bs, collate_fn=test_dataset.batchify, shuffle=False, num_workers=2)
 
 		if not raw:
 			raw = [s[0][0] for s in test_dataset.samples]
@@ -193,14 +191,15 @@ if __name__ == '__main__':
 		model.cuda()
 		ret = accum_result(ret, eval_epoch(model, test_loader, thresh))
 		del model
+		torch.cuda.empty_cache()
 	ret = average_result(ret, num_model)
 	ret = OpinioNet.nms_filter(ret, 0.28)
 
 	if args.lb:
 		def f1_score(P, G, S):
-			pr = S / P
-			rc = S / G
-			f1 = 2 * pr * rc / (pr + rc)
+			pr = S / (P + 1e-8)
+			rc = S / (G + 1e-8)
+			f1 = 2 * pr * rc / (pr + rc + 1e-8)
 			return f1, pr, rc
 
 
@@ -225,9 +224,13 @@ if __name__ == '__main__':
 
 	if args.gen_label:
 		result = gen_label(ret, raw)
-		result.to_csv(LABEL_DIR, header=True, index=False)
+		if osp.dirname(LABEL_DIR):
+			os.makedirs(osp.dirname(LABEL_DIR), exist_ok=True)
+		result.to_csv(LABEL_DIR, header=True, index=False, encoding='utf-8')
 		print(len(result['id'].unique()), result.shape[0])
 	else:
 		result = gen_submit(ret, raw)
-		result.to_csv(SUBMIT_DIR, header=False, index=False)
+		if osp.dirname(SUBMIT_DIR):
+			os.makedirs(osp.dirname(SUBMIT_DIR), exist_ok=True)
+		result.to_csv(SUBMIT_DIR, header=False, index=False, encoding='utf-8')
 		print(len(result['id'].unique()), result.shape[0])

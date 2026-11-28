@@ -14,9 +14,9 @@ import copy
 
 
 def f1_score(P, G, S):
-	pr = S / P
-	rc = S / G
-	f1 = 2 * pr * rc / (pr + rc)
+	pr = S / (P + 1e-8)
+	rc = S / (G + 1e-8)
+	f1 = 2 * pr * rc / (pr + rc + 1e-8)
 	return f1, pr, rc
 
 
@@ -70,7 +70,7 @@ def train_epoch(model, makeup_loader, laptop_fake_train, laptop_gt_train, corpus
 		optimizer.step()
 		if scheduler:
 			scheduler.step()
-		cum_lm_loss += loss.data.cpu().numpy() * len(corpus_ids)
+		cum_lm_loss += loss.item() * len(corpus_ids)
 		total_lm_sample += len(corpus_ids)
 		del corpus_ids, corpus_attn, lm_label, loss
 
@@ -105,7 +105,7 @@ def train_epoch(model, makeup_loader, laptop_fake_train, laptop_gt_train, corpus
 			G_makeup += g
 			S_makeup += s
 
-		cum_makeup_loss += loss.data.cpu().numpy() * len(makeup_rv_raw)
+		cum_makeup_loss += loss.item() * len(makeup_rv_raw)
 		total_makeup_sample += len(makeup_rv_raw)
 		while makeup_x:
 			a = makeup_x.pop();
@@ -151,7 +151,7 @@ def train_epoch(model, makeup_loader, laptop_fake_train, laptop_gt_train, corpus
 			G_laptop += g
 			S_laptop += s
 
-		cum_laptop_loss += loss.data.cpu().numpy() * len(laptop_rv_raw)
+		cum_laptop_loss += loss.item() * len(laptop_rv_raw)
 		total_laptop_sample += len(laptop_rv_raw)
 		while laptop_x:
 			a = laptop_x.pop();
@@ -198,7 +198,7 @@ def train_epoch(model, makeup_loader, laptop_fake_train, laptop_gt_train, corpus
 			G_laptop += g
 			S_laptop += s
 
-		cum_laptop_loss += laptop_gt_loss.data.cpu().numpy() * len(laptop_rv_raw)
+		cum_laptop_loss += laptop_gt_loss.item() * len(laptop_rv_raw)
 		total_laptop_sample += len(laptop_rv_raw)
 		while laptop_x:
 			a = laptop_x.pop();
@@ -217,13 +217,13 @@ def train_epoch(model, makeup_loader, laptop_fake_train, laptop_gt_train, corpus
 
 		step += 1
 
-	total_lm_loss = cum_lm_loss / total_lm_sample
+	total_lm_loss = cum_lm_loss / max(total_lm_sample, 1)
 
 	makeup_f1, makeup_pr, makeup_rc = f1_score(P_makeup, G_makeup, S_makeup)
-	makeup_loss = cum_makeup_loss / total_makeup_sample
+	makeup_loss = cum_makeup_loss / max(total_makeup_sample, 1)
 
 	laptop_f1, laptop_pr, laptop_rc = f1_score(P_laptop, G_laptop, S_laptop)
-	laptop_loss = cum_laptop_loss / total_laptop_sample
+	laptop_loss = cum_laptop_loss / max(total_laptop_sample, 1)
 
 	return makeup_loss, makeup_f1, makeup_pr, makeup_rc, \
 		   laptop_loss, laptop_f1, laptop_pr, laptop_rc, \
@@ -253,12 +253,12 @@ def eval_epoch(model, dataloader, type='makeup'):
 			pred_result = model.gen_candidates(probs)
 		PRED += pred_result
 		GT += lb_raw
-		cum_loss += loss.data.cpu().numpy() * len(rv_raw)
+		cum_loss += loss.item() * len(rv_raw)
 		total_sample += len(rv_raw)
 
 		step += 1
 
-	total_loss = cum_loss / total_sample
+	total_loss = cum_loss / max(total_sample, 1)
 
 	threshs = list(np.arange(0.1, 0.9, 0.05))
 	best_f1, best_pr, best_rc = 0, 0, 0
@@ -338,7 +338,7 @@ if __name__ == '__main__':
 			total_lm_loss = train_epoch(model, makeup_loader, laptop_fake_train, laptop_gt_train, corpus_loader, optimizer, scheduler)
 			print("makeup_train: loss %.5f, f1 %.5f, pr %.5f, rc %.5f" % (makeup_loss, makeup_f1, makeup_pr, makeup_rc))
 			print("laptop_train: loss %.5f, f1 %.5f, pr %.5f, rc %.5f" % (laptop_loss, laptop_f1, laptop_pr, laptop_rc))
-			print("lm loss %.5f", total_lm_loss)
+			print("lm loss %.5f" % total_lm_loss)
 
 			print('Epoch [%d/%d] makeup eval:' % (e, EP))
 			val_loss, val_f1, val_pr, val_rc, best_th = eval_epoch(model, makeup_val_loader, type='makeup')
@@ -356,6 +356,7 @@ if __name__ == '__main__':
 				no_imporve = 0
 				best_val_f1 = val_f1
 				if best_val_f1 >= 0.75:
+					os.makedirs(SAVING_DIR, exist_ok=True)
 					saving_name = model_config['name'] + '_cv' + str(cv_idx)
 					saving_dir = osp.join(SAVING_DIR, saving_name)
 					torch.save(model.state_dict(), saving_dir)
@@ -364,8 +365,8 @@ if __name__ == '__main__':
 					BEST_F1[cv_idx] = best_val_f1
 					thresh_dict[saving_name] = {
 						'name': model_config['name'],
-						'thresh': best_th,
-						'f1': best_val_f1,
+						'thresh': float(best_th),
+						'f1': float(best_val_f1),
 					}
 					with open(THRESH_DIR, 'w', encoding='utf-8') as f:
 						json.dump(thresh_dict, f)
@@ -377,5 +378,6 @@ if __name__ == '__main__':
 			if no_imporve >= args.no_improve:
 				break
 		del model, optimizer, scheduler
+		torch.cuda.empty_cache()
 	print(BEST_F1)
 	print(BEST_THRESHS)
